@@ -12,20 +12,54 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
       - name: Setup OCX
         id: setup
         uses: ./
-      - uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611 # v2
+      - name: Verify project activation
+        run: |
+          bun --version
+          node --version
+          task --version
+          git-cliff --version
+          ocx version
       - run: task install
       - run: task check
       - name: Verify outputs
         env:
           VERSION: ${{ steps.setup.outputs.version }}
           OCX_PATH: ${{ steps.setup.outputs.ocx-path }}
+          PROJECT_LOADED: ${{ steps.setup.outputs.project-loaded }}
+          MANAGED_CONFIG_ADOPTED: ${{ steps.setup.outputs.managed-config-adopted }}
         run: |
           test -n "$VERSION"
           test -n "$OCX_PATH"
+          test "$PROJECT_LOADED" = "true"
+          # No managed-config input and no OCX_MANAGED_CONFIG env: adoption must not run.
+          test "$MANAGED_CONFIG_ADOPTED" = "false"
+
+  project-disabled:
+    name: Project disabled (binary-only)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+      - name: Setup OCX (binary only)
+        id: setup
+        uses: ./
+        with:
+          project: ""
+      - name: Verify ocx works but project is not activated
+        env:
+          PROJECT_LOADED: ${{ steps.setup.outputs.project-loaded }}
+        run: |
+          ocx version
+          test "$PROJECT_LOADED" = "false"
+          if command -v bun >/dev/null 2>&1; then
+            echo "bun unexpectedly on PATH"
+            exit 1
+          fi
 
   integration-musl:
     name: Integration (musl)
@@ -33,17 +67,54 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
       - name: Setup OCX
         id: setup
         uses: ./
         with:
           libc: musl
-      - run: ocx info
+      - run: bun --version
+      - run: node --version
       - name: Verify outputs
         env:
           VERSION: ${{ steps.setup.outputs.version }}
           OCX_PATH: ${{ steps.setup.outputs.ocx-path }}
+          PROJECT_LOADED: ${{ steps.setup.outputs.project-loaded }}
         run: |
           test -n "$VERSION"
           test -n "$OCX_PATH"
+          test "$PROJECT_LOADED" = "true"
+
+  lint:
+    name: Lint + Format
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+      - name: Setup OCX
+        uses: ./
+      - run: task install
+      - run: task fmt:check
+      - run: task lint
+
+  coverage:
+    name: Coverage
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+      - name: Setup OCX
+        uses: ./
+      - run: task install
+      - name: Run tests with coverage
+        run: bun test --coverage --coverage-reporter=lcov --coverage-reporter=text
+      - name: Upload coverage to Codecov
+        uses: codecov/codecov-action@fb8b3582c8e4def4969c97caa2f19720cb33a72f # v7.0.0
+        with:
+          files: coverage/lcov.info
+          flags: unittests
+          fail_ci_if_error: true
+        env:
+          CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}

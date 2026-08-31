@@ -1,8 +1,15 @@
-import { describe, test, expect } from "bun:test";
-import * as fs from "fs";
-import * as os from "os";
-import * as path from "path";
-import { detectLibc, getArchiveName, getDownloadUrl, getTarget } from "../src/constants";
+import { afterEach, describe, expect, test } from "bun:test";
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
+import {
+  detectLibc,
+  getArchiveCandidates,
+  getDownloadUrl,
+  getTarget,
+  guardWindowsProcessTitle,
+  uvVersionAtLeast,
+} from "../src/constants.js";
 
 describe("getTarget", () => {
   // Linux with explicit libc
@@ -125,17 +132,71 @@ describe("detectLibc", () => {
   });
 });
 
-describe("getArchiveName", () => {
-  test("unix archive uses .tar.xz", () => {
-    expect(getArchiveName("x86_64-unknown-linux-gnu", false)).toBe(
-      "ocx-x86_64-unknown-linux-gnu.tar.xz",
-    );
+describe("uvVersionAtLeast", () => {
+  test("true when patch equals the floor", () => {
+    expect(uvVersionAtLeast(1, 52, 1, "1.52.1")).toBe(true);
   });
 
-  test("windows archive uses .zip", () => {
-    expect(getArchiveName("x86_64-pc-windows-msvc", true)).toBe(
+  test("true when above the floor (minor)", () => {
+    expect(uvVersionAtLeast(1, 52, 1, "1.53.0")).toBe(true);
+  });
+
+  test("true when above the floor (major)", () => {
+    expect(uvVersionAtLeast(1, 52, 1, "2.0.0")).toBe(true);
+  });
+
+  test("false just below the floor (patch)", () => {
+    expect(uvVersionAtLeast(1, 52, 1, "1.52.0")).toBe(false);
+  });
+
+  test("false below the floor (minor)", () => {
+    expect(uvVersionAtLeast(1, 52, 1, "1.51.0")).toBe(false);
+  });
+
+  test("treats empty/garbage version as 0.0.0 (below floor)", () => {
+    expect(uvVersionAtLeast(1, 52, 1, "")).toBe(false);
+    expect(uvVersionAtLeast(1, 52, 1, "not-a-version")).toBe(false);
+  });
+});
+
+describe("guardWindowsProcessTitle", () => {
+  // Save/restore the real process title so these cases don't leak.
+  const original = process.title;
+  afterEach(() => {
+    process.title = original;
+  });
+
+  test("sets a non-empty title on Windows with affected libuv (< 1.52.1)", () => {
+    process.title = "";
+    guardWindowsProcessTitle("win32", "1.51.0");
+    expect(process.title).toBe("setup-ocx");
+  });
+
+  test("no-op on Windows with patched libuv (>= 1.52.1)", () => {
+    process.title = "sentinel";
+    guardWindowsProcessTitle("win32", "1.52.1");
+    expect(process.title).toBe("sentinel");
+  });
+
+  test("no-op off Windows even on affected libuv", () => {
+    process.title = "sentinel";
+    guardWindowsProcessTitle("linux", "1.40.0");
+    expect(process.title).toBe("sentinel");
+  });
+});
+
+describe("getArchiveCandidates", () => {
+  test("unix prefers .tar.gz then falls back to .tar.xz", () => {
+    expect(getArchiveCandidates("x86_64-unknown-linux-gnu", false)).toEqual([
+      "ocx-x86_64-unknown-linux-gnu.tar.gz",
+      "ocx-x86_64-unknown-linux-gnu.tar.xz",
+    ]);
+  });
+
+  test("windows has a single .zip candidate", () => {
+    expect(getArchiveCandidates("x86_64-pc-windows-msvc", true)).toEqual([
       "ocx-x86_64-pc-windows-msvc.zip",
-    );
+    ]);
   });
 });
 

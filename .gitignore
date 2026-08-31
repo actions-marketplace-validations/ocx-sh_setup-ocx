@@ -7,3 +7,5 @@
 *.tar.xz
 tmp/
 node_modules/
+.ocx/
+coverage/
